@@ -1,0 +1,21 @@
+
+{
+    "id": "./",
+    "name": "xPilot Companion",
+    "short_name": "xPilot",
+    "description": "Independent mobile companion for xPilot",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "orientation": "portrait-primary",
+    "background_color": "#090e17",
+    "theme_color": "#090e17",
+    "icons": [
+        {
+            "src": "./icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        }
+    ]
+}
