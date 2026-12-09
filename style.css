@@ -1,0 +1,94 @@
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #090e17;
+    color: #e2e8f0;
+    font-family: Arial, sans-serif;
+}
+
+header {
+    padding: 22px;
+    background: #111827;
+    border-bottom: 1px solid #263244;
+}
+
+h1 {
+    font-size: 22px;
+    margin: 0 0 10px;
+}
+
+#status {
+    font-size: 13px;
+    color: #94a3b8;
+}
+
+main {
+    max-width: 600px;
+    margin: auto;
+    padding: 16px;
+}
+
+.card {
+    background: #111827;
+    border: 1px solid #263244;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+}
+
+h2 {
+    font-size: 16px;
+    margin-top: 0;
+}
+
+p {
+    color: #94a3b8;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.online {
+    color: #22c55e !important;
+}
+
+.offline {
+    color: #ef4444 !important;
+}
+
+.message {
+    padding: 14px;
+    background: #090e17;
+    border: 1px solid #263244;
+    border-radius: 8px;
+    margin-bottom: 10px;
+}
+
+.message strong {
+    color: #60a5fa;
+    font-size: 14px;
+}
+
+.message p {
+    color: #e2e8f0;
+    line-height: 1.5;
+    margin: 8px 0;
+}
+
+.message small {
+    color: #64748b;
+    font-size: 11px;
+}
+
+#messages {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+#device-id {
+    font-size: 11px;
+    color: #64748b;
+}
