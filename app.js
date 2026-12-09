@@ -1,13 +1,13 @@
 
-import { initializeApp } from
-"https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import {
+    initializeApp
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 
 import {
     getAuth,
     signInAnonymously,
     onAuthStateChanged
-} from
-"https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 
 import {
     getDatabase,
@@ -15,8 +15,7 @@ import {
     get,
     set,
     onValue
-} from
-"https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
 
 
 const firebaseConfig = {
@@ -29,441 +28,697 @@ const firebaseConfig = {
     appId: "1:1073721286477:web:19cc05309c538f27ad6104"
 };
 
+
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getDatabase(app);
 
 const $ = id => document.getElementById(id);
 
-let stopMessages = null;
-let stopPairing = null;
-let pairingTimer = null;
 
-let audioContext = null;
-let audioEnabled = false;
-let deferredInstall = null;
-
-let alertsEnabled =
+let enabled =
     localStorage.getItem("alertsEnabled") === "true";
 
-let seenMessages = new Set();
+let audio = null;
+let worker = null;
+let busy = false;
+let install = null;
 
-let swRegistration = null;
+let stopMessages = null;
+let stopPairing = null;
+let timer = null;
 
 
-async function registerWorker() {
-    if (!("serviceWorker" in navigator)) return;
+/* MASTER NOTIFICATION SWITCH */
+
+const master = document.createElement("input");
+
+master.type = "checkbox";
+master.checked = enabled;
+
+const label = document.createElement("label");
+
+label.className = "setting";
+
+label.append(
+    "Enable notifications",
+    master
+);
+
+$("sound-toggle")
+    .closest(".card")
+    .insertBefore(
+        label,
+        $("sound-toggle").closest("label")
+    );
+
+
+/* NOTIFICATION PERMISSIONS */
+
+function permission() {
+
+    return "Notification" in window
+        ? Notification.permission
+        : "unsupported";
+}
+
+
+function update() {
+
+    const soundReady =
+        !$("sound-toggle").checked ||
+        audio?.state === "running";
+
+    const ready =
+        enabled &&
+        soundReady &&
+        permission() === "granted" &&
+        !!worker;
+
+    $("alert-status").textContent =
+        ready
+            ? "ON"
+            : enabled
+                ? "SETUP"
+                : "OFF";
+
+    $("alert-status").classList.toggle(
+        "online",
+        ready
+    );
+
+    const button = $("enable-alerts");
+
+    button.hidden = ready;
+
+    button.style.display =
+        ready ? "none" : "";
+
+    button.disabled = busy;
+
+    button.textContent =
+        permission() === "denied"
+            ? "Notifications blocked"
+            : enabled
+                ? "Restore alerts"
+                : "Enable notifications";
+
+    if (
+        permission() === "denied" &&
+        soundReady
+    ) {
+        button.disabled = true;
+    }
+
+    if (ready) {
+
+        $("notification-status").textContent =
+            "Notifications enabled.";
+
+    } else if (!enabled) {
+
+        $("notification-status").textContent =
+            "Notifications disabled.";
+
+    } else if (permission() === "denied") {
+
+        $("notification-status").textContent =
+            "Allow notifications in Chrome site settings.";
+
+    } else if (!soundReady) {
+
+        $("notification-status").textContent =
+            "Tap Restore alerts to activate sound.";
+
+    } else {
+
+        $("notification-status").textContent =
+            `Notification permission: ${permission()}.`;
+    }
+
+    $("test-alert").disabled = !enabled;
+
+    master.checked = enabled;
+}
+
+
+function save(value) {
+
+    enabled = value;
+
+    localStorage.setItem(
+        "alertsEnabled",
+        String(value)
+    );
+
+    update();
+}
+
+
+/* AUDIO ENGINE */
+
+async function unlock() {
+
+    if (!$("sound-toggle").checked) {
+        return;
+    }
+
+    const AudioClass =
+        window.AudioContext ||
+        window.webkitAudioContext;
+
+    if (!AudioClass) {
+        return;
+    }
+
+    if (!audio) {
+
+        audio = new AudioClass();
+
+        audio.onstatechange = update;
+    }
+
+    await audio.resume();
+}
+
+
+async function enable() {
+
+    if (busy) {
+        return;
+    }
+
+    busy = true;
+
+    save(true);
 
     try {
-        swRegistration =
-            await navigator.serviceWorker.register("./sw.js");
 
-        swRegistration =
-            await navigator.serviceWorker.ready;
+        const audioTask =
+            unlock().catch(() => {});
+
+        if (permission() === "default") {
+
+            await Notification.requestPermission();
+        }
+
+        await audioTask;
 
     } catch {
-        $("notification-status").textContent =
-            "Service worker unavailable.";
+
+        // Permission or audio setup failed.
+
+    } finally {
+
+        busy = false;
+
+        update();
     }
 }
 
-registerWorker();
+
+$("enable-alerts").onclick = enable;
 
 
-/* NAVIGATION */
+master.onchange = () => {
 
-document.querySelectorAll(".nav-button").forEach(button => {
-    button.addEventListener("click", () => {
+    if (master.checked) {
 
-        document.querySelectorAll(".page").forEach(page => {
-            page.classList.remove("active");
-        });
+        enable();
 
-        document.querySelectorAll(".nav-button").forEach(btn => {
-            btn.classList.remove("selected");
-        });
+    } else {
 
-        $(button.dataset.page).classList.add("active");
-        button.classList.add("selected");
-    });
-});
+        save(false);
+    }
+};
 
 
-/* SETTINGS */
+/* NOTIFICATION PREFERENCES */
 
-["sound", "vibration", "preview"].forEach(name => {
+for (
+    const name of [
+        "sound",
+        "vibration",
+        "preview"
+    ]
+) {
 
     const element = $(`${name}-toggle`);
+
     const saved = localStorage.getItem(name);
 
     if (saved !== null) {
+
         element.checked = saved === "true";
     }
 
-    element.addEventListener("change", () => {
-        localStorage.setItem(name, element.checked);
-    });
-});
+    element.onchange = () => {
 
+        localStorage.setItem(
+            name,
+            String(element.checked)
+        );
 
-/* AUDIO */
-
-async function unlockAudio() {
-
-    const AudioClass =
-        window.AudioContext || window.webkitAudioContext;
-
-    if (!AudioClass) return false;
-
-    if (!audioContext) {
-        audioContext = new AudioClass();
-    }
-
-    await audioContext.resume();
-
-    audioEnabled = audioContext.state === "running";
-
-    return audioEnabled;
+        update();
+    };
 }
 
 
-function playAlert() {
+/* ALERT SOUND */
 
-    if (!$("sound-toggle").checked) return;
+function tone() {
 
-    if (!audioEnabled || !audioContext) return;
+    if (!$("sound-toggle").checked) {
+        return;
+    }
 
-    if (audioContext.state !== "running") return;
+    if (audio?.state !== "running") {
+        return;
+    }
 
-    const start = audioContext.currentTime;
+    const frequencies = [
+        660,
+        880,
+        1040
+    ];
 
-    [660, 880, 1040].forEach((frequency, index) => {
+    frequencies.forEach((frequency, index) => {
 
-        const oscillator = audioContext.createOscillator();
-        const gain = audioContext.createGain();
+        const oscillator =
+            audio.createOscillator();
+
+        const gain =
+            audio.createGain();
+
+        const start =
+            audio.currentTime + index * 0.22;
 
         oscillator.type = "sine";
-        oscillator.frequency.value = frequency;
+
+        oscillator.frequency.value =
+            frequency;
 
         oscillator.connect(gain);
-        gain.connect(audioContext.destination);
 
-        const time = start + index * 0.22;
+        gain.connect(audio.destination);
 
-        gain.gain.setValueAtTime(0.001, time);
+        gain.gain.setValueAtTime(
+            0.001,
+            start
+        );
 
         gain.gain.exponentialRampToValueAtTime(
             0.18,
-            time + 0.025
+            start + 0.025
         );
 
         gain.gain.exponentialRampToValueAtTime(
             0.001,
-            time + 0.19
+            start + 0.19
         );
 
-        oscillator.start(time);
-        oscillator.stop(time + 0.2);
+        oscillator.start(start);
+
+        oscillator.stop(start + 0.2);
     });
 }
 
 
-/* NOTIFICATIONS */
+/* DISPLAY NOTIFICATION */
 
-function updateAlertStatus() {
+async function notify(message) {
 
-    $("alert-status").textContent =
-        alertsEnabled ? "ON" : "OFF";
-
-    $("alert-status").classList.toggle(
-        "online",
-        alertsEnabled
-    );
-
-    $("enable-alerts").textContent =
-        alertsEnabled
-            ? "Enable / restore alerts"
-            : "Enable notifications";
-
-    if (alertsEnabled && !audioEnabled) {
-        $("notification-status").textContent =
-            "Tap Enable / restore alerts to activate sound.";
-    }
-}
-
-updateAlertStatus();
-
-
-$("enable-alerts").addEventListener("click", async () => {
-
-    try {
-        await unlockAudio();
-    } catch {
-        audioEnabled = false;
+    if (!enabled) {
+        return;
     }
 
-    let permission = "unsupported";
+    tone();
 
-    if ("Notification" in window) {
+    if ($("vibration-toggle").checked) {
+
+        navigator.vibrate?.([
+            200,
+            100,
+            200
+        ]);
+    }
+
+    if (
+        worker &&
+        permission() === "granted"
+    ) {
+
         try {
-            permission =
-                await Notification.requestPermission();
+
+            await worker.showNotification(
+                "xPilot Companion",
+                {
+                    body:
+                        $("preview-toggle").checked
+                            ? `${message.sender}: ${message.message}`
+                            : "New companion message received.",
+
+                    icon: "./icon.svg",
+
+                    tag: "xpilot-" + Date.now(),
+
+                    silent: true,
+
+                    data: {
+                        url: "./"
+                    }
+                }
+            );
+
         } catch {
-            permission = Notification.permission;
+
+            $("notification-status").textContent =
+                "System notification failed.";
         }
     }
-
-    alertsEnabled = true;
-
-    localStorage.setItem("alertsEnabled", "true");
-
-    updateAlertStatus();
-
-    $("notification-status").textContent =
-        `Sound: ${audioEnabled ? "ready" : "unavailable"}. ` +
-        `Notifications: ${permission}.`;
-
-    playAlert();
-});
-
-
-async function notifyMessage(message) {
-
-    if (!alertsEnabled) return;
-
-    playAlert();
-
-    if (
-        $("vibration-toggle").checked &&
-        "vibrate" in navigator
-    ) {
-        navigator.vibrate([200, 100, 200]);
-    }
-
-    if (
-        !("Notification" in window) ||
-        Notification.permission !== "granted" ||
-        !swRegistration
-    ) {
-        return;
-    }
-
-    const preview = $("preview-toggle").checked;
-
-    try {
-        await swRegistration.showNotification(
-            "xPilot Companion",
-            {
-                body: preview
-                    ? `${message.sender}: ${message.message}`
-                    : "New companion message received.",
-
-                icon: "./icon.svg",
-                tag: "xpilot-" + Date.now(),
-
-                silent: !$("sound-toggle").checked,
-
-                data: {
-                    url: "./"
-                }
-            }
-        );
-
-    } catch {
-        $("notification-status").textContent =
-            "Unable to display system notification.";
-    }
 }
 
 
-$("test-alert").addEventListener("click", async () => {
+/* TEST NOTIFICATION */
 
-    if (!alertsEnabled) {
-        $("notification-status").textContent =
-            "Enable notifications first.";
-        return;
-    }
+$("test-alert").onclick = async () => {
 
     try {
-        await unlockAudio();
-    } catch {
-        audioEnabled = false;
-    }
 
-    await notifyMessage({
+        await unlock();
+
+    } catch {}
+
+    await notify({
         sender: "TEST_ATC",
-        message: "Notification system test successful."
+        message: "Notification test"
     });
-});
+
+    update();
+};
+
+
+/* SERVICE WORKER */
+
+if ("serviceWorker" in navigator) {
+
+    navigator.serviceWorker
+        .register("./sw.js")
+
+        .then(() =>
+            navigator.serviceWorker.ready
+        )
+
+        .then(registration => {
+
+            worker = registration;
+
+            update();
+        })
+
+        .catch(() => {
+
+            update();
+        });
+}
+
+
+document.addEventListener(
+    "visibilitychange",
+    update
+);
+
+window.addEventListener(
+    "focus",
+    update
+);
+
+update();
+
+
+/* PAGE NAVIGATION */
+
+document
+    .querySelectorAll(".nav-button")
+    .forEach(button => {
+
+        button.onclick = () => {
+
+            document
+                .querySelectorAll(".page")
+                .forEach(page => {
+
+                    page.classList.toggle(
+                        "active",
+                        page.id === button.dataset.page
+                    );
+                });
+
+            document
+                .querySelectorAll(".nav-button")
+                .forEach(nav => {
+
+                    nav.classList.toggle(
+                        "selected",
+                        nav === button
+                    );
+                });
+        };
+    });
 
 
 /* PWA INSTALLATION */
 
-window.addEventListener("beforeinstallprompt", event => {
+window.addEventListener(
+    "beforeinstallprompt",
+    event => {
 
-    event.preventDefault();
-    deferredInstall = event;
-});
+        event.preventDefault();
+
+        install = event;
+    }
+);
 
 
-$("install-button").addEventListener("click", async () => {
+$("install-button").onclick = async () => {
 
-    if (deferredInstall) {
+    if (install) {
 
-        await deferredInstall.prompt();
+        await install.prompt();
 
         const choice =
-            await deferredInstall.userChoice;
+            await install.userChoice;
 
         $("install-status").textContent =
-            choice.outcome === "accepted"
-                ? "Installation accepted."
-                : "Installation cancelled.";
+            choice.outcome;
 
-        deferredInstall = null;
+        install = null;
 
     } else {
 
         $("install-status").textContent =
-            "Open Chrome's three-dot menu and select " +
-            "Install app or Add to Home screen.";
+            "Use Chrome menu → Install app " +
+            "or Add to Home screen.";
     }
-});
+};
 
 
-window.addEventListener("appinstalled", () => {
-    $("install-status").textContent =
-        "Application installed.";
-});
+window.addEventListener(
+    "appinstalled",
+    () => {
+
+        $("install-status").textContent =
+            "Application installed.";
+    }
+);
 
 
-/* FIREBASE CONNECTION */
+/* FIREBASE CONNECTION STATUS */
 
-onValue(ref(db, ".info/connected"), snapshot => {
+onValue(
+    ref(db, ".info/connected"),
 
-    const connected = snapshot.val() === true;
+    snapshot => {
 
-    $("status").textContent =
-        connected ? "● Cloud connected" : "● Cloud disconnected";
+        const connected =
+            snapshot.val() === true;
 
-    $("status").className =
-        connected ? "status online" : "status offline";
-});
+        $("status").textContent =
+            connected
+                ? "● Cloud connected"
+                : "● Cloud disconnected";
+
+        $("status").className =
+            "status " +
+            (connected ? "online" : "offline");
+    }
+);
 
 
-/* AUTHENTICATION */
+/* CLEAR MESSAGE DISPLAY */
 
-onAuthStateChanged(auth, async user => {
+function clear() {
 
-    if (!user) {
+    if (stopMessages) {
 
-        try {
-            await signInAnonymously(auth);
-        } catch {
-            $("auth-status").textContent =
-                "Authentication failed.";
-        }
+        stopMessages();
+    }
+
+    stopMessages = null;
+
+    $("messages").textContent =
+        "No paired PC yet.";
+
+    $("recent-messages").textContent =
+        "No paired PC yet.";
+
+    $("message-count").textContent =
+        "0";
+}
+
+
+/* RENDER MESSAGES */
+
+function render(element, entries) {
+
+    element.replaceChildren();
+
+    if (!entries.length) {
+
+        element.textContent =
+            "No messages yet.";
 
         return;
     }
 
-    $("device-id").textContent =
-        "Device ID: " + user.uid;
+    for (const [, message] of entries) {
 
-    const code = new URLSearchParams(
-        location.hash.substring(1)
-    ).get("pair");
+        const item =
+            document.createElement("div");
 
-    try {
+        const sender =
+            document.createElement("strong");
 
-        if (code) {
-            await pairDevice(user, code);
-        } else {
+        const body =
+            document.createElement("p");
 
-            const owner =
-                localStorage.getItem("pairedPC");
+        const time =
+            document.createElement("small");
 
-            if (owner) {
-                watchPairing(owner, user.uid);
-            } else {
-                $("auth-status").textContent =
-                    "No PC paired";
-            }
-        }
+        item.className = "message";
 
-    } catch {
-        $("auth-status").textContent =
-            "Pairing failed or expired.";
+        sender.textContent =
+            message.sender || "Unknown";
+
+        body.textContent =
+            message.message || "";
+
+        time.textContent =
+            typeof message.timestamp === "number"
+
+                ? new Date(
+                    message.timestamp * 1000
+                ).toLocaleString()
+
+                : message.timestamp || "";
+
+        item.append(
+            sender,
+            body,
+            time
+        );
+
+        element.append(item);
     }
-});
-
-
-/* DEVICE PAIRING */
-
-async function pairDevice(user, code) {
-
-    $("auth-status").textContent =
-        "Checking pairing code...";
-
-    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
-        throw new Error("Invalid pairing code");
-    }
-
-    const snapshot = await get(
-        ref(db, `pairing/${code}`)
-    );
-
-    if (!snapshot.exists()) {
-        throw new Error("Expired pairing code");
-    }
-
-    const pairing = snapshot.val();
-
-    await set(
-        ref(db, `requests/${pairing.owner}/${user.uid}`),
-        { code }
-    );
-
-    history.replaceState(null, "", location.pathname);
-
-    watchPairing(
-        pairing.owner,
-        user.uid,
-        true,
-        pairing.expires
-    );
 }
 
 
-function clearMessages() {
+/* LIVE MESSAGE LISTENER */
+
+function listen(owner) {
 
     if (stopMessages) {
-        stopMessages();
-        stopMessages = null;
+        return;
     }
 
-    seenMessages.clear();
+    let initial = true;
 
-    $("messages").textContent = "No paired PC yet.";
-    $("recent-messages").textContent = "No paired PC yet.";
-    $("message-count").textContent = "0";
+    const seen = new Set();
+
+    stopMessages = onValue(
+
+        ref(db, `users/${owner}/messages`),
+
+        snapshot => {
+
+            const entries = Object.entries(
+                snapshot.val() || {}
+            ).sort(
+                ([a], [b]) => b.localeCompare(a)
+            );
+
+            const fresh = entries.find(
+                ([id]) => !seen.has(id)
+            );
+
+            if (!initial && fresh) {
+
+                notify(fresh[1]);
+            }
+
+            entries.forEach(([id]) => {
+
+                seen.add(id);
+            });
+
+            initial = false;
+
+            $("message-count").textContent =
+                entries.length;
+
+            render(
+                $("messages"),
+                entries
+            );
+
+            render(
+                $("recent-messages"),
+                entries.slice(0, 4)
+            );
+        },
+
+        () => {
+
+            clear();
+
+            $("messages").textContent =
+                "Message access unavailable.";
+        }
+    );
 }
 
 
-function watchPairing(
+/* DEVICE PAIRING LISTENER */
+
+function watch(
     owner,
-    phoneUid,
+    uid,
     pending = false,
     expires = 0
 ) {
 
-    if (stopPairing) stopPairing();
-    if (pairingTimer) clearTimeout(pairingTimer);
+    if (stopPairing) {
 
-    clearMessages();
+        stopPairing();
+    }
+
+    clearTimeout(timer);
+
+    clear();
 
     stopPairing = onValue(
-        ref(db, `paired/${owner}/${phoneUid}`),
+
+        ref(db, `paired/${owner}/${uid}`),
 
         snapshot => {
 
@@ -471,22 +726,28 @@ function watchPairing(
 
                 pending = false;
 
-                clearTimeout(pairingTimer);
+                clearTimeout(timer);
 
-                localStorage.setItem("pairedPC", owner);
+                localStorage.setItem(
+                    "pairedPC",
+                    owner
+                );
 
                 $("auth-status").textContent =
                     "Device paired successfully";
 
-                $("auth-status").className = "online";
+                $("auth-status").className =
+                    "online";
 
-                listenForMessages(owner);
+                listen(owner);
 
             } else {
 
-                localStorage.removeItem("pairedPC");
+                localStorage.removeItem(
+                    "pairedPC"
+                );
 
-                clearMessages();
+                clear();
 
                 $("auth-status").className = "";
 
@@ -498,7 +759,8 @@ function watchPairing(
         },
 
         () => {
-            clearMessages();
+
+            clear();
 
             $("auth-status").textContent =
                 "Unable to verify pairing.";
@@ -507,115 +769,124 @@ function watchPairing(
 
     if (pending) {
 
-        pairingTimer = setTimeout(() => {
+        timer = setTimeout(() => {
 
-            if (!pending) return;
+            if (pending) {
 
-            pending = false;
+                stopPairing?.();
 
-            if (stopPairing) {
-                stopPairing();
-                stopPairing = null;
+                $("auth-status").textContent =
+                    "Pairing expired.";
             }
 
-            $("auth-status").textContent =
-                "Pairing expired.";
-
-        }, Math.max(0, expires - Date.now()));
+        }, Math.max(
+            0,
+            expires - Date.now()
+        ));
     }
 }
 
 
-/* MESSAGE SYNCHRONISATION */
+/* AUTHENTICATION */
 
-function listenForMessages(owner) {
+onAuthStateChanged(
 
-    if (stopMessages) stopMessages();
+    auth,
 
-    seenMessages = new Set();
+    async user => {
 
-    let initialLoad = true;
+        if (!user) {
 
-    stopMessages = onValue(
-        ref(db, `users/${owner}/messages`),
+            try {
 
-        snapshot => {
+                await signInAnonymously(auth);
 
-            const messages = Object.entries(
-                snapshot.val() || {}
-            ).sort(([a], [b]) => b.localeCompare(a));
+            } catch {
 
-            if (!initialLoad) {
+                $("auth-status").textContent =
+                    "Authentication failed.";
+            }
 
-                const incoming = messages
-                    .filter(([id]) => !seenMessages.has(id))
-                    .reverse();
+            return;
+        }
 
-                // One alert for the newest message in a batch.
-                if (incoming.length) {
-                    notifyMessage(
-                        incoming[incoming.length - 1][1]
+        $("device-id").textContent =
+            "Device ID: " + user.uid;
+
+        const code = new URLSearchParams(
+            location.hash.slice(1)
+        ).get("pair");
+
+        try {
+
+            if (code) {
+
+                if (
+                    !/^[A-Za-z0-9_-]{43}$/.test(code)
+                ) {
+
+                    throw new Error(
+                        "Invalid pairing code"
                     );
+                }
+
+                const snapshot = await get(
+                    ref(db, `pairing/${code}`)
+                );
+
+                if (!snapshot.exists()) {
+
+                    throw new Error(
+                        "Expired pairing code"
+                    );
+                }
+
+                const pairing = snapshot.val();
+
+                await set(
+                    ref(
+                        db,
+                        `requests/${pairing.owner}/${user.uid}`
+                    ),
+                    { code }
+                );
+
+                history.replaceState(
+                    null,
+                    "",
+                    location.pathname
+                );
+
+                watch(
+                    pairing.owner,
+                    user.uid,
+                    true,
+                    pairing.expires
+                );
+
+            } else {
+
+                const owner =
+                    localStorage.getItem("pairedPC");
+
+                if (owner) {
+
+                    watch(
+                        owner,
+                        user.uid
+                    );
+
+                } else {
+
+                    $("auth-status").textContent =
+                        "No PC paired";
                 }
             }
 
-            messages.forEach(([id]) => {
-                seenMessages.add(id);
-            });
+        } catch {
 
-            initialLoad = false;
-
-            $("message-count").textContent =
-                messages.length;
-
-            renderMessages($("messages"), messages);
-
-            renderMessages(
-                $("recent-messages"),
-                messages.slice(0, 4)
-            );
-        },
-
-        () => {
-            clearMessages();
-
-            $("messages").textContent =
-                "Message access unavailable.";
+            $("auth-status").textContent =
+                "Pairing failed or expired.";
         }
-    );
-}
-
-
-function renderMessages(container, messages) {
-
-    container.replaceChildren();
-
-    if (!messages.length) {
-        container.textContent = "No messages yet.";
-        return;
     }
-
-    messages.forEach(([id, message]) => {
-
-        const item = document.createElement("div");
-        item.className = "message";
-
-        const sender = document.createElement("strong");
-        sender.textContent = message.sender || "Unknown";
-
-        const body = document.createElement("p");
-        body.textContent = message.message || "";
-
-        const time = document.createElement("small");
-
-        time.textContent =
-            typeof message.timestamp === "number"
-                ? new Date(
-                    message.timestamp * 1000
-                ).toLocaleString()
-                : message.timestamp || "";
-
-        item.append(sender, body, time);
-        container.appendChild(item);
-    });
-}
+);
