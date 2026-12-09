@@ -4,33 +4,149 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+          content="width=device-width, initial-scale=1">
+
+    <meta name="theme-color" content="#090e17">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+
     <title>xPilot Companion</title>
-    <link rel="stylesheet" href="style.css">
+
+    <link rel="manifest" href="./manifest.json">
+    <link rel="icon" href="./icon.svg">
+    <link rel="stylesheet" href="./style.css">
 </head>
+
 <body>
 
-    <header>
-        <h1>xPilot Companion</h1>
-        <span id="status">Connecting...</span>
-    </header>
+<header>
+    <div class="brand">
+        <img src="./icon.svg" alt="">
+        <div>
+            <h1>xPilot Companion</h1>
+            <span>VATSIM CONNECTIVITY</span>
+        </div>
+    </div>
 
-    <main>
-        <section class="card">
-            <h2>Device pairing</h2>
-            <p id="auth-status">Authenticating...</p>
+    <span id="status" class="status">Connecting...</span>
+</header>
+
+<main>
+
+    <section id="home" class="page active">
+
+        <div class="card">
+            <div class="eyebrow">DEVICE CONNECTION</div>
+            <h2 id="auth-status">Authenticating...</h2>
             <p id="device-id"></p>
-        </section>
+        </div>
 
-        <section class="card">
-            <h2>Messages</h2>
-            <div id="messages">
-                No paired PC yet.
+        <div class="stats">
+            <div class="card">
+                <div class="eyebrow">MESSAGES</div>
+                <div class="number" id="message-count">0</div>
             </div>
-        </section>
-    </main>
 
-    <script type="module" src="app.js"></script>
+            <div class="card">
+                <div class="eyebrow">ALERTS</div>
+                <div class="number small" id="alert-status">
+                    OFF
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Notification centre</h2>
+
+            <p>Enable audible alerts for incoming messages.</p>
+
+            <button id="enable-alerts">
+                Enable notifications
+            </button>
+
+            <button id="test-alert" class="secondary">
+                Test notification
+            </button>
+
+            <p id="notification-status"></p>
+        </div>
+
+        <div class="section-title">Recent activity</div>
+
+        <div id="recent-messages">
+            No messages received.
+        </div>
+
+    </section>
+
+    <section id="inbox" class="page">
+        <h2>Messages</h2>
+        <div id="messages">No paired PC yet.</div>
+    </section>
+
+    <section id="settings" class="page">
+
+        <h2>Settings</h2>
+
+        <div class="card">
+            <h3>Notifications</h3>
+
+            <label class="setting">
+                Sound
+                <input type="checkbox" id="sound-toggle" checked>
+            </label>
+
+            <label class="setting">
+                Vibration
+                <input type="checkbox" id="vibration-toggle" checked>
+            </label>
+
+            <label class="setting">
+                Show message previews
+                <input type="checkbox" id="preview-toggle">
+            </label>
+        </div>
+
+        <div class="card">
+            <h3>Install application</h3>
+
+            <p>Add xPilot Companion to your home screen.</p>
+
+            <button id="install-button">
+                Install app
+            </button>
+
+            <p id="install-status"></p>
+        </div>
+
+        <div class="card">
+            <h3>About</h3>
+            <p>xPilot Companion v0.6 Alpha</p>
+            <p>Independent VATSIM companion project.</p>
+            <p>Foreground alerts only in this version.</p>
+        </div>
+
+    </section>
+
+</main>
+
+<nav>
+    <button class="nav-button selected" data-page="home">
+        <span>⌂</span>
+        Home
+    </button>
+
+    <button class="nav-button" data-page="inbox">
+        <span>✉</span>
+        Messages
+    </button>
+
+    <button class="nav-button" data-page="settings">
+        <span>⚙</span>
+        Settings
+    </button>
+</nav>
+
+<script type="module" src="./app.js"></script>
 
 </body>
 </html>
