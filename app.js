@@ -890,3 +890,4 @@ onAuthStateChanged(
         }
     }
 );
+import("./inbox.js").catch(console.error);
