@@ -1,22 +1,7 @@
 
-import {
-    initializeApp
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-
-import {
-    getAuth,
-    signInAnonymously,
-    onAuthStateChanged
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-
-import {
-    getDatabase,
-    ref,
-    get,
-    set,
-    onValue
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
-
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { getDatabase, ref, get, set, remove, onValue } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyBAKT7GW5vZs7HEnRw901suAZz5fkG2tfE",
@@ -28,16 +13,13 @@ const firebaseConfig = {
     appId: "1:1073721286477:web:19cc05309c538f27ad6104"
 };
 
-
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getDatabase(app);
 
 const $ = id => document.getElementById(id);
 
-
-let enabled =
-    localStorage.getItem("alertsEnabled") === "true";
+let enabled = localStorage.getItem("alertsEnabled") === "true";
 
 let audio = null;
 let worker = null;
@@ -47,6 +29,10 @@ let install = null;
 let stopMessages = null;
 let stopPairing = null;
 let timer = null;
+
+let activeOwner = null;
+let inboxBusy = false;
+let messageCount = 0;
 
 
 /* MASTER NOTIFICATION SWITCH */
@@ -60,10 +46,7 @@ const label = document.createElement("label");
 
 label.className = "setting";
 
-label.append(
-    "Enable notifications",
-    master
-);
+label.append("Enable notifications", master);
 
 $("sound-toggle")
     .closest(".card")
@@ -71,6 +54,105 @@ $("sound-toggle")
         label,
         $("sound-toggle").closest("label")
     );
+
+
+/* CLEAR INBOX BUTTON */
+
+const clearButton = document.createElement("button");
+
+clearButton.id = "clear-inbox";
+clearButton.textContent = "Clear Inbox";
+
+clearButton.style.background = "#991b1b";
+clearButton.style.color = "#ffffff";
+clearButton.style.marginTop = "12px";
+clearButton.style.width = "100%";
+
+const clearStatus = document.createElement("p");
+
+clearStatus.style.fontSize = "13px";
+clearStatus.style.color = "#94a3b8";
+clearStatus.style.marginTop = "8px";
+
+$("messages").after(clearButton, clearStatus);
+
+function updateInboxButton() {
+
+    clearButton.disabled =
+        !activeOwner ||
+        inboxBusy ||
+        messageCount === 0;
+}
+
+updateInboxButton();
+
+clearButton.onclick = async () => {
+
+    if (inboxBusy) return;
+
+    const owner = activeOwner;
+    const user = auth.currentUser;
+
+    if (!owner || !user) {
+
+        clearStatus.textContent = "No paired PC.";
+
+        return;
+    }
+
+    const approved = confirm(
+        "Delete all stored messages?\n\n" +
+        "This clears the inbox on every device " +
+        "paired with this PC."
+    );
+
+    if (!approved) return;
+
+    inboxBusy = true;
+
+    updateInboxButton();
+
+    clearStatus.textContent = "Clearing inbox...";
+
+    try {
+
+        const pairing = await get(
+            ref(db, `paired/${owner}/${user.uid}`)
+        );
+
+        if (
+            pairing.val() !== true ||
+            activeOwner !== owner
+        ) {
+
+            throw new Error("Device not paired");
+        }
+
+        await remove(
+            ref(db, `users/${owner}/messages`)
+        );
+
+        clearStatus.style.color = "#22c55e";
+
+        clearStatus.textContent =
+            "Inbox cleared successfully.";
+
+    } catch (error) {
+
+        clearStatus.style.color = "#f87171";
+
+        clearStatus.textContent =
+            "Unable to clear inbox. Check connection and database permissions.";
+
+        console.error(error);
+
+    } finally {
+
+        inboxBusy = false;
+
+        updateInboxButton();
+    }
+};
 
 
 /* NOTIFICATION PERMISSIONS */
@@ -81,7 +163,6 @@ function permission() {
         ? Notification.permission
         : "unsupported";
 }
-
 
 function update() {
 
@@ -96,11 +177,7 @@ function update() {
         !!worker;
 
     $("alert-status").textContent =
-        ready
-            ? "ON"
-            : enabled
-                ? "SETUP"
-                : "OFF";
+        ready ? "ON" : enabled ? "SETUP" : "OFF";
 
     $("alert-status").classList.toggle(
         "online",
@@ -111,8 +188,7 @@ function update() {
 
     button.hidden = ready;
 
-    button.style.display =
-        ready ? "none" : "";
+    button.style.display = ready ? "none" : "";
 
     button.disabled = busy;
 
@@ -127,6 +203,7 @@ function update() {
         permission() === "denied" &&
         soundReady
     ) {
+
         button.disabled = true;
     }
 
@@ -143,7 +220,7 @@ function update() {
     } else if (permission() === "denied") {
 
         $("notification-status").textContent =
-            "Allow notifications in Chrome site settings.";
+            "Allow notifications in browser site settings.";
 
     } else if (!soundReady) {
 
@@ -160,7 +237,6 @@ function update() {
 
     master.checked = enabled;
 }
-
 
 function save(value) {
 
@@ -179,17 +255,13 @@ function save(value) {
 
 async function unlock() {
 
-    if (!$("sound-toggle").checked) {
-        return;
-    }
+    if (!$("sound-toggle").checked) return;
 
     const AudioClass =
         window.AudioContext ||
         window.webkitAudioContext;
 
-    if (!AudioClass) {
-        return;
-    }
+    if (!AudioClass) return;
 
     if (!audio) {
 
@@ -201,12 +273,9 @@ async function unlock() {
     await audio.resume();
 }
 
-
 async function enable() {
 
-    if (busy) {
-        return;
-    }
+    if (busy) return;
 
     busy = true;
 
@@ -224,9 +293,9 @@ async function enable() {
 
         await audioTask;
 
-    } catch {
+    } catch (error) {
 
-        // Permission or audio setup failed.
+        console.error(error);
 
     } finally {
 
@@ -236,9 +305,7 @@ async function enable() {
     }
 }
 
-
 $("enable-alerts").onclick = enable;
-
 
 master.onchange = () => {
 
@@ -255,13 +322,11 @@ master.onchange = () => {
 
 /* NOTIFICATION PREFERENCES */
 
-for (
-    const name of [
-        "sound",
-        "vibration",
-        "preview"
-    ]
-) {
+for (const name of [
+    "sound",
+    "vibration",
+    "preview"
+]) {
 
     const element = $(`${name}-toggle`);
 
@@ -288,19 +353,11 @@ for (
 
 function tone() {
 
-    if (!$("sound-toggle").checked) {
-        return;
-    }
+    if (!$("sound-toggle").checked) return;
 
-    if (audio?.state !== "running") {
-        return;
-    }
+    if (audio?.state !== "running") return;
 
-    const frequencies = [
-        660,
-        880,
-        1040
-    ];
+    const frequencies = [660, 880, 1040];
 
     frequencies.forEach((frequency, index) => {
 
@@ -315,8 +372,7 @@ function tone() {
 
         oscillator.type = "sine";
 
-        oscillator.frequency.value =
-            frequency;
+        oscillator.frequency.value = frequency;
 
         oscillator.connect(gain);
 
@@ -346,21 +402,15 @@ function tone() {
 
 /* DISPLAY NOTIFICATION */
 
-async function notify(message) {
+async function notify(message, id = null) {
 
-    if (!enabled) {
-        return;
-    }
+    if (!enabled) return;
 
     tone();
 
     if ($("vibration-toggle").checked) {
 
-        navigator.vibrate?.([
-            200,
-            100,
-            200
-        ]);
+        navigator.vibrate?.([200, 100, 200]);
     }
 
     if (
@@ -368,32 +418,43 @@ async function notify(message) {
         permission() === "granted"
     ) {
 
+        const preview =
+            $("preview-toggle").checked;
+
+        const sender =
+            message.sender || "Unknown sender";
+
+        const title = preview
+            ? `${sender} — Private message`
+            : "xPilot Companion";
+
+        const body = preview
+            ? message.message || "New message received."
+            : "New companion message received.";
+
         try {
 
             await worker.showNotification(
-                "xPilot Companion",
+                title,
                 {
-                    body:
-                        $("preview-toggle").checked
-                            ? `${message.sender}: ${message.message}`
-                            : "New companion message received.",
-
+                    body: body,
                     icon: "./icon.svg",
-
-                    tag: "xpilot-" + Date.now(),
-
+                    tag: "xpilot-" + (
+                        id || Date.now()
+                    ),
                     silent: true,
-
                     data: {
                         url: "./"
                     }
                 }
             );
 
-        } catch {
+        } catch (error) {
 
             $("notification-status").textContent =
                 "System notification failed.";
+
+            console.error(error);
         }
     }
 }
@@ -411,7 +472,7 @@ $("test-alert").onclick = async () => {
 
     await notify({
         sender: "TEST_ATC",
-        message: "Notification test"
+        message: "Notification test successful."
     });
 
     update();
@@ -436,12 +497,13 @@ if ("serviceWorker" in navigator) {
             update();
         })
 
-        .catch(() => {
+        .catch(error => {
+
+            console.error(error);
 
             update();
         });
 }
-
 
 document.addEventListener(
     "visibilitychange",
@@ -499,7 +561,6 @@ window.addEventListener(
     }
 );
 
-
 $("install-button").onclick = async () => {
 
     if (install) {
@@ -517,11 +578,10 @@ $("install-button").onclick = async () => {
     } else {
 
         $("install-status").textContent =
-            "Use Chrome menu → Install app " +
-            "or Add to Home screen.";
+            "Use your browser menu to install the app " +
+            "or add it to your home screen.";
     }
 };
-
 
 window.addEventListener(
     "appinstalled",
@@ -566,14 +626,21 @@ function clear() {
 
     stopMessages = null;
 
+    activeOwner = null;
+
+    messageCount = 0;
+
     $("messages").textContent =
         "No paired PC yet.";
 
     $("recent-messages").textContent =
         "No paired PC yet.";
 
-    $("message-count").textContent =
-        "0";
+    $("message-count").textContent = "0";
+
+    clearStatus.textContent = "";
+
+    updateInboxButton();
 }
 
 
@@ -585,8 +652,7 @@ function render(element, entries) {
 
     if (!entries.length) {
 
-        element.textContent =
-            "No messages yet.";
+        element.textContent = "No messages yet.";
 
         return;
     }
@@ -615,18 +681,12 @@ function render(element, entries) {
 
         time.textContent =
             typeof message.timestamp === "number"
-
                 ? new Date(
                     message.timestamp * 1000
                 ).toLocaleString()
-
                 : message.timestamp || "";
 
-        item.append(
-            sender,
-            body,
-            time
-        );
+        item.append(sender, body, time);
 
         element.append(item);
     }
@@ -637,13 +697,21 @@ function render(element, entries) {
 
 function listen(owner) {
 
+    if (
+        stopMessages &&
+        activeOwner === owner
+    ) return;
+
     if (stopMessages) {
-        return;
+
+        stopMessages();
     }
+
+    activeOwner = owner;
 
     let initial = true;
 
-    const seen = new Set();
+    let seen = new Set();
 
     stopMessages = onValue(
 
@@ -651,30 +719,41 @@ function listen(owner) {
 
         snapshot => {
 
+            if (activeOwner !== owner) return;
+
             const entries = Object.entries(
                 snapshot.val() || {}
-            ).sort(
-                ([a], [b]) => b.localeCompare(a)
+            )
+            .filter(([, message]) =>
+                message &&
+                typeof message === "object"
+            )
+            .sort(([a], [b]) =>
+                b.localeCompare(a)
             );
 
-            const fresh = entries.find(
+            const fresh = entries.filter(
                 ([id]) => !seen.has(id)
             );
 
-            if (!initial && fresh) {
+            if (!initial && fresh.length) {
 
-                notify(fresh[1]);
+                notify(
+                    fresh[0][1],
+                    fresh[0][0]
+                );
             }
 
-            entries.forEach(([id]) => {
-
-                seen.add(id);
-            });
+            seen = new Set(
+                entries.map(([id]) => id)
+            );
 
             initial = false;
 
+            messageCount = entries.length;
+
             $("message-count").textContent =
-                entries.length;
+                messageCount;
 
             render(
                 $("messages"),
@@ -685,14 +764,18 @@ function listen(owner) {
                 $("recent-messages"),
                 entries.slice(0, 4)
             );
+
+            updateInboxButton();
         },
 
-        () => {
+        error => {
 
             clear();
 
             $("messages").textContent =
                 "Message access unavailable.";
+
+            console.error(error);
         }
     );
 }
@@ -758,12 +841,14 @@ function watch(
             }
         },
 
-        () => {
+        error => {
 
             clear();
 
             $("auth-status").textContent =
                 "Unable to verify pairing.";
+
+            console.error(error);
         }
     );
 
@@ -797,14 +882,24 @@ onAuthStateChanged(
 
         if (!user) {
 
+            stopPairing?.();
+
+            stopPairing = null;
+
+            clearTimeout(timer);
+
+            clear();
+
             try {
 
                 await signInAnonymously(auth);
 
-            } catch {
+            } catch (error) {
 
                 $("auth-status").textContent =
                     "Authentication failed.";
+
+                console.error(error);
             }
 
             return;
@@ -871,10 +966,7 @@ onAuthStateChanged(
 
                 if (owner) {
 
-                    watch(
-                        owner,
-                        user.uid
-                    );
+                    watch(owner, user.uid);
 
                 } else {
 
@@ -883,11 +975,14 @@ onAuthStateChanged(
                 }
             }
 
-        } catch {
+        } catch (error) {
 
             $("auth-status").textContent =
                 "Pairing failed or expired.";
+
+            console.error(error);
         }
     }
 );
-import("./inbox.js").catch(console.error);
+
+console.log("xPilot Companion Web v0.8.4 loaded");
