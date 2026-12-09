@@ -1,7 +1,7 @@
 
-const CACHE_NAME = "xpilot-companion-v06";
+const CACHE_NAME = "xpilot-companion-v084";
 
-const APP_FILES = [
+const FILES = [
     "./",
     "./index.html",
     "./style.css",
@@ -10,22 +10,35 @@ const APP_FILES = [
     "./icon.svg"
 ];
 
-
 self.addEventListener("install", event => {
 
     event.waitUntil(
+
         caches.open(CACHE_NAME)
-            .then(cache => cache.addAll(APP_FILES))
+
+            .then(cache =>
+
+                cache.addAll(
+                    FILES.map(file =>
+                        new Request(file, {
+                            cache: "reload"
+                        })
+                    )
+                )
+            )
+
             .then(() => self.skipWaiting())
     );
 });
 
-
 self.addEventListener("activate", event => {
 
     event.waitUntil(
+
         caches.keys()
+
             .then(keys => Promise.all(
+
                 keys
                     .filter(key =>
                         key.startsWith("xpilot-companion-") &&
@@ -33,10 +46,10 @@ self.addEventListener("activate", event => {
                     )
                     .map(key => caches.delete(key))
             ))
+
             .then(() => self.clients.claim())
     );
 });
-
 
 self.addEventListener("fetch", event => {
 
@@ -44,67 +57,86 @@ self.addEventListener("fetch", event => {
 
     const url = new URL(event.request.url);
 
-    // Never cache Firebase requests or credentials.
     if (url.origin !== self.location.origin) return;
 
-    const allowed = APP_FILES.some(file =>
-        new URL(file, self.registration.scope).href === url.href
+    const allowed = FILES.some(file =>
+
+        new URL(
+            file,
+            self.registration.scope
+        ).pathname === url.pathname
     );
 
     if (!allowed) return;
 
     event.respondWith(
+
         fetch(event.request)
+
             .then(response => {
 
                 if (response.ok) {
 
                     const copy = response.clone();
 
-                    caches.open(CACHE_NAME)
-                        .then(cache =>
-                            cache.put(event.request, copy)
-                        );
+                    event.waitUntil(
+
+                        caches.open(CACHE_NAME)
+
+                            .then(cache =>
+
+                                cache.put(
+                                    event.request,
+                                    copy
+                                )
+                            )
+                    );
                 }
 
                 return response;
             })
+
             .catch(async () => {
 
-                const cached =
-                    await caches.match(event.request);
-
-                return cached || Response.error();
+                return (
+                    await caches.match(event.request)
+                ) || Response.error();
             })
     );
 });
 
+self.addEventListener(
+    "notificationclick",
+    event => {
 
-self.addEventListener("notificationclick", event => {
+        event.notification.close();
 
-    event.notification.close();
+        event.waitUntil(
 
-    event.waitUntil(
-        self.clients.matchAll({
-            type: "window",
-            includeUncontrolled: true
-        }).then(clients => {
+            self.clients.matchAll({
+                type: "window",
+                includeUncontrolled: true
+            })
 
-            for (const client of clients) {
+            .then(clients => {
 
-                if (
-                    client.url.startsWith(
-                        self.registration.scope
-                    ) &&
-                    "focus" in client
-                ) {
-                    return client.focus();
+                for (const client of clients) {
+
+                    if (
+                        client.url.startsWith(
+                            self.registration.scope
+                        ) &&
+                        "focus" in client
+                    ) {
+
+                        return client.focus();
+                    }
                 }
-            }
 
-            return self.clients.openWindow(
-                self.registration.scope
-            );
-        })
-    );
-});
+                return self.clients.openWindow(
+                    self.registration.scope
+                );
+            })
+        );
+    }
+);
