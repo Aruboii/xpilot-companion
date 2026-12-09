@@ -45,7 +45,6 @@ master.checked = enabled;
 const label = document.createElement("label");
 
 label.className = "setting";
-
 label.append("Enable notifications", master);
 
 $("sound-toggle")
@@ -77,7 +76,6 @@ clearStatus.style.marginTop = "8px";
 $("messages").after(clearButton, clearStatus);
 
 function updateInboxButton() {
-
     clearButton.disabled =
         !activeOwner ||
         inboxBusy ||
@@ -94,9 +92,7 @@ clearButton.onclick = async () => {
     const user = auth.currentUser;
 
     if (!owner || !user) {
-
         clearStatus.textContent = "No paired PC.";
-
         return;
     }
 
@@ -109,7 +105,6 @@ clearButton.onclick = async () => {
     if (!approved) return;
 
     inboxBusy = true;
-
     updateInboxButton();
 
     clearStatus.textContent = "Clearing inbox...";
@@ -124,7 +119,6 @@ clearButton.onclick = async () => {
             pairing.val() !== true ||
             activeOwner !== owner
         ) {
-
             throw new Error("Device not paired");
         }
 
@@ -133,14 +127,12 @@ clearButton.onclick = async () => {
         );
 
         clearStatus.style.color = "#22c55e";
-
         clearStatus.textContent =
             "Inbox cleared successfully.";
 
     } catch (error) {
 
         clearStatus.style.color = "#f87171";
-
         clearStatus.textContent =
             "Unable to clear inbox. Check connection and database permissions.";
 
@@ -149,7 +141,6 @@ clearButton.onclick = async () => {
     } finally {
 
         inboxBusy = false;
-
         updateInboxButton();
     }
 };
@@ -158,7 +149,6 @@ clearButton.onclick = async () => {
 /* NOTIFICATION PERMISSIONS */
 
 function permission() {
-
     return "Notification" in window
         ? Notification.permission
         : "unsupported";
@@ -187,9 +177,7 @@ function update() {
     const button = $("enable-alerts");
 
     button.hidden = ready;
-
     button.style.display = ready ? "none" : "";
-
     button.disabled = busy;
 
     button.textContent =
@@ -203,7 +191,6 @@ function update() {
         permission() === "denied" &&
         soundReady
     ) {
-
         button.disabled = true;
     }
 
@@ -264,9 +251,7 @@ async function unlock() {
     if (!AudioClass) return;
 
     if (!audio) {
-
         audio = new AudioClass();
-
         audio.onstatechange = update;
     }
 
@@ -278,7 +263,6 @@ async function enable() {
     if (busy) return;
 
     busy = true;
-
     save(true);
 
     try {
@@ -287,7 +271,6 @@ async function enable() {
             unlock().catch(() => {});
 
         if (permission() === "default") {
-
             await Notification.requestPermission();
         }
 
@@ -300,7 +283,6 @@ async function enable() {
     } finally {
 
         busy = false;
-
         update();
     }
 }
@@ -310,12 +292,10 @@ $("enable-alerts").onclick = enable;
 master.onchange = () => {
 
     if (master.checked) {
-
         enable();
-
     } else {
-
         save(false);
+        stopAlert();
     }
 };
 
@@ -329,74 +309,169 @@ for (const name of [
 ]) {
 
     const element = $(`${name}-toggle`);
-
     const saved = localStorage.getItem(name);
 
     if (saved !== null) {
-
         element.checked = saved === "true";
     }
 
-    element.onchange = () => {
+    element.onchange = async () => {
 
         localStorage.setItem(
             name,
             String(element.checked)
         );
 
+        if (name === "sound") {
+
+            if (!element.checked) {
+                stopAlert();
+            } else {
+                try {
+                    await unlock();
+                } catch {}
+            }
+        }
+
+        if (name === "vibration" && !element.checked) {
+            navigator.vibrate?.(0);
+        }
+
         update();
     };
 }
 
 
-/* ALERT SOUND */
+/* AVIATION ALERT ENGINE */
+
+let alertNodes = [];
+let alertTimer = null;
+
+const silence = document.createElement("button");
+
+silence.id = "silence-alert";
+silence.textContent = "SILENCE ALERT";
+silence.hidden = true;
+
+silence.style.cssText = `
+    position: fixed;
+    top: 12px;
+    left: 5%;
+    width: 90%;
+    z-index: 9999;
+    background: #991b1b;
+    color: #ffffff;
+    padding: 16px;
+    border: 1px solid #ef4444;
+    border-radius: 12px;
+    font-size: 16px;
+    font-weight: 700;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.35);
+    display: none;
+`;
+
+document.body.append(silence);
+
+function stopAlert() {
+
+    clearTimeout(alertTimer);
+    alertTimer = null;
+
+    for (const node of alertNodes) {
+
+        try {
+            node.stop();
+        } catch {}
+
+        try {
+            node.disconnect();
+        } catch {}
+    }
+
+    alertNodes = [];
+
+    navigator.vibrate?.(0);
+
+    silence.hidden = true;
+    silence.style.display = "none";
+}
+
+silence.onclick = stopAlert;
 
 function tone() {
 
-    if (!$("sound-toggle").checked) return;
+    stopAlert();
 
+    if (!$("sound-toggle").checked) return;
     if (audio?.state !== "running") return;
 
-    const frequencies = [660, 880, 1040];
+    const base = audio.currentTime + 0.04;
 
-    frequencies.forEach((frequency, index) => {
+    const bursts = 6;
+    const interval = 1.5;
 
-        const oscillator =
-            audio.createOscillator();
+    for (let burst = 0; burst < bursts; burst++) {
 
-        const gain =
-            audio.createGain();
+        for (let note = 0; note < 2; note++) {
 
-        const start =
-            audio.currentTime + index * 0.22;
+            const start =
+                base +
+                burst * interval +
+                note * 0.36;
 
-        oscillator.type = "sine";
+            const oscillator =
+                audio.createOscillator();
 
-        oscillator.frequency.value = frequency;
+            const gain =
+                audio.createGain();
 
-        oscillator.connect(gain);
+            oscillator.type = "sine";
 
-        gain.connect(audio.destination);
+            oscillator.frequency.value =
+                note === 0 ? 920 : 1180;
 
-        gain.gain.setValueAtTime(
-            0.001,
-            start
-        );
+            oscillator.connect(gain);
+            gain.connect(audio.destination);
 
-        gain.gain.exponentialRampToValueAtTime(
-            0.18,
-            start + 0.025
-        );
+            gain.gain.setValueAtTime(
+                0.001,
+                start
+            );
 
-        gain.gain.exponentialRampToValueAtTime(
-            0.001,
-            start + 0.19
-        );
+            gain.gain.exponentialRampToValueAtTime(
+                0.22,
+                start + 0.035
+            );
 
-        oscillator.start(start);
+            gain.gain.setValueAtTime(
+                0.22,
+                start + 0.25
+            );
 
-        oscillator.stop(start + 0.2);
-    });
+            gain.gain.exponentialRampToValueAtTime(
+                0.001,
+                start + 0.32
+            );
+
+            oscillator.start(start);
+            oscillator.stop(start + 0.33);
+
+            oscillator.onended = () => {
+                oscillator.disconnect();
+                gain.disconnect();
+            };
+
+            alertNodes.push(oscillator);
+        }
+    }
+
+    silence.hidden = false;
+    silence.style.display = "block";
+
+    alertTimer = setTimeout(
+        stopAlert,
+        8500
+    );
 }
 
 
@@ -410,7 +485,11 @@ async function notify(message, id = null) {
 
     if ($("vibration-toggle").checked) {
 
-        navigator.vibrate?.([200, 100, 200]);
+        navigator.vibrate?.([
+            250, 110, 250,
+            890,
+            250, 110, 250
+        ]);
     }
 
     if (
@@ -465,9 +544,7 @@ async function notify(message, id = null) {
 $("test-alert").onclick = async () => {
 
     try {
-
         await unlock();
-
     } catch {}
 
     await notify({
@@ -493,14 +570,12 @@ if ("serviceWorker" in navigator) {
         .then(registration => {
 
             worker = registration;
-
             update();
         })
 
         .catch(error => {
 
             console.error(error);
-
             update();
         });
 }
@@ -556,7 +631,6 @@ window.addEventListener(
     event => {
 
         event.preventDefault();
-
         install = event;
     }
 );
@@ -619,15 +693,14 @@ onValue(
 
 function clear() {
 
-    if (stopMessages) {
+    stopAlert();
 
+    if (stopMessages) {
         stopMessages();
     }
 
     stopMessages = null;
-
     activeOwner = null;
-
     messageCount = 0;
 
     $("messages").textContent =
@@ -653,7 +726,6 @@ function render(element, entries) {
     if (!entries.length) {
 
         element.textContent = "No messages yet.";
-
         return;
     }
 
@@ -687,7 +759,6 @@ function render(element, entries) {
                 : message.timestamp || "";
 
         item.append(sender, body, time);
-
         element.append(item);
     }
 }
@@ -703,14 +774,12 @@ function listen(owner) {
     ) return;
 
     if (stopMessages) {
-
         stopMessages();
     }
 
     activeOwner = owner;
 
     let initial = true;
-
     let seen = new Set();
 
     stopMessages = onValue(
@@ -749,7 +818,6 @@ function listen(owner) {
             );
 
             initial = false;
-
             messageCount = entries.length;
 
             $("message-count").textContent =
@@ -791,12 +859,10 @@ function watch(
 ) {
 
     if (stopPairing) {
-
         stopPairing();
     }
 
     clearTimeout(timer);
-
     clear();
 
     stopPairing = onValue(
@@ -883,11 +949,9 @@ onAuthStateChanged(
         if (!user) {
 
             stopPairing?.();
-
             stopPairing = null;
 
             clearTimeout(timer);
-
             clear();
 
             try {
